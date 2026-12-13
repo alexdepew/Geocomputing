@@ -1,5 +1,18 @@
-.Rproj.user
+# Shapefiles and large geospatial data
+shapefiles/
+*.shp
+*.shx
+*.dbf
+*.prj
+*.cpg
+*.tif
+*.tiff
+*.nc
+*.gpkg
+*.html
+
+# R and RStudio artifacts
+.Rproj.user/
 .Rhistory
 .RData
 .Ruserdata
-.shapefiles/
