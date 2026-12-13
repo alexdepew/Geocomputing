@@ -1,0 +1,387 @@
+---
+title: "Chapter_2"
+format: html
+editor: visual
+---
+
+# Install and load packages
+
+## Install packages
+
+```{r}
+install.packages("sf")
+install.packages("terra")
+install.packages("spData")
+install.packages("spDataLarge", repos = "https://geocompx.r-universe.dev")
+```
+
+## Load packages
+
+```{r}
+library(sf) # for use with vector data
+library(terra) # for use with raster data
+library(spData) # dataset
+library(spDataLarge) # larger dataset
+library(tidyverse)
+```
+
+# Vector data
+
+## Data summary
+
+using the world dataset from the spData package
+
+```{r}
+class(world) # this shows that it is an sf class but also others such as tbl and data.frame
+names(world) # this prints the column names of the data
+
+# the last column, geom contains the geometric data which make it spatial
+world$geom
+
+plot(world) # note: this will subset maps based on all of the different data columns in the dataset
+
+summary(world["lifeExp"]) # this outputs the summary of attributes within the table
+summary(world[7:9]) # this prints the summary of several attributes
+```
+
+## Subsetting the data
+
+```{r}
+# data may be subsetting similar to a dataframe
+world_mini <- world[1:2, 1:3] # 2 rows, 3 cols
+world_mini
+```
+
+## Manipulating the data
+
+```{r}
+world_dfr <- st_read(system.file("shapes/world.gpkg", package = "spData")) # input using st_read
+
+world_tbl <-  read_sf(system.file("shapes/world.gpkg", package = "spData")) # input using read_sf
+
+class(world_dfr)
+class(world_tbl)
+```
+
+Try and use read_sf due to its compatibility with tibbles.
+
+## Basic Maps
+
+```{r}
+plot(world[3:6]) # this prints the 4 columns
+plot(world["pop"])
+```
+
+## Layering plots
+
+```{r}
+world_asia <- world %>% 
+  filter(continent == "Asia") # subset data to just Asia
+
+asia <- st_union(world_asia) # combine all features into 1 feature
+
+# Plot Asia over the world map 
+plot(world["pop"], reset = FALSE)
+plot(asia, add = TRUE, col = "red")
+```
+
+## Adding plot features
+
+```{r}
+plot(world["continent"], reset = FALSE) # this prints the map coloured based on continent
+cex <-  sqrt(world$pop) / 10000 # this creates values for the circles to be overlayed
+world_cents <- st_centroid(world, of_largest = TRUE) # this grabs the centroids of each country - it takes polygons for the countries and turns them into points to be plotted
+plot(st_geometry(world_cents), add = TRUE, cex = cex)
+```
+
+## Boundaries
+
+```{r}
+india <- world %>% 
+  filter(name_long == "India")
+
+# st_geometry is used to just plot the geometric shape instead of all of the other data
+plot(st_geometry(india), expandBB = c(0, 0.2, 0.1, 1), col = "grey", lwd = 3) # lwd is used to thicken the border here
+plot(st_geometry(world_asia), add = TRUE)
+```
+
+## Geometry types
+
+## Simple points
+
+```{r}
+lnd_point <- st_point(c(0.1, 51.5))               # sfg object
+lnd_geom <- st_sfc(lnd_point, crs = "EPSG:4326")  # sfc object
+
+lnd_attrib <- data.frame(                         # dataframe object
+  name = "London",
+  temperature = 25,
+  date = as.Date("2023-06-21")
+)
+
+lnd_sf <- st_sf(lnd_attrib, geometry = lnd_geom)  # sf object
+
+lnd_sf
+class(lnd_sf)
+```
+
+## Geometry types
+
+```{r}
+# simple points
+st_point(c(5, 2)) # XY point
+st_point(c(5, 2, 3)) # XYZ point
+st_point(c(5,2,1), dim = "XYM") # XYM point
+st_point(c(5,2,3,1)) # XYZM point
+
+# multipoints
+multipoint_matrix <- rbind(c(5,2), c(1, 3), c(3, 4), c(3, 2))
+st_multipoint(multipoint_matrix) # turns the matrix into a sfg
+plot(st_multipoint(multipoint_matrix)) # this plots all of the points just made
+
+# linestring
+linestring_matrix <- rbind(c(1, 5), c(4, 4), c(4, 1), c(2, 2), c(3, 2))
+st_linestring(linestring_matrix) # turns it into an sfg object
+plot(st_linestring(linestring_matrix))
+
+
+```
+
+## Polygon
+
+```{r}
+polygon_list <- list(rbind(c(1,5), c(2,2), c(4,1), c(4,4), c(1, 5)))
+st_polygon(polygon_list)
+plot(st_polygon(polygon_list))
+
+# Now with a hole in the middle
+polygon_border <- rbind(c(1,5), c(2,2), c(4,1), c(4,4), c(1, 5))
+polygon_hole <- rbind(c(2,4), c(3,4), c(3,3), c(2, 3), c(2,4))
+polygone_with_hole <- list(polygon_border, polygon_hole) # put them together into a list
+st_polygon(polygone_with_hole)
+plot(st_polygon(polygone_with_hole))
+```
+
+## Multilines
+
+```{r}
+multilinestring_list <- list(rbind(c(1,5), c(4,4), c(4,1), c(2,2), c(3,2)),
+                             rbind(c(1,2), c(2,4))) # this is adding another line
+
+st_multilinestring(multilinestring_list)
+plot(st_multilinestring(multilinestring_list))
+```
+
+## Multipolygon
+
+```{r}
+multipolygon_list <- list(list(rbind(c(1, 5), c(2, 2), c(4, 1), c(4, 4), c(1, 5))),
+                         list(rbind(c(0, 2), c(1, 2), c(1, 3), c(0, 3), c(0, 2))))
+
+st_multipolygon(multipolygon_list)
+plot(st_multipolygon(multipolygon_list))
+```
+
+## Geometry collection
+
+```{r}
+geometrycollection_list <- list(st_multipoint(multipoint_matrix),
+                                st_linestring(linestring_matrix)) # combine several geometry types into 1
+st_geometrycollection(geometrycollection_list)
+
+plot(st_geometrycollection(geometrycollection_list))
+```
+
+## Simple features columns
+
+A simple features column (sfc) is a list of sfg (as learned above), with information of the Coordinate Reference System (CRS) used. sfg's can be joined using the st_sfc function.
+
+```{r}
+# sfc POINT
+point1 <- st_point(c(5,3)) # make points as learned above
+point2 <- st_point(c(1,3))
+points_sfc <- st_sfc(point1, point2) # join together using st_sfc
+
+points_sfc
+```
+
+```{r}
+# sfc POLYGON
+polygon_list1 <- list(rbind(c(1,5), c(2,2), c(4,1), c(1,5))) # polygon as learned above
+polygon1 <- st_polygon(polygon_list1) # make into sfg object
+
+polygon_list2 <-  list(rbind(c(0, 2), c(1, 2), c(1, 3), c(0, 3), c(0, 2)))
+polygon2  <-  st_polygon(polygon_list2)
+
+polygon_sfc <- st_sfc(polygon1, polygon2) # turn into sfc
+
+st_geometry_type(polygon_sfc) # displays what types of sfg are in the sfc - here it is POLYGON, POLYGON
+```
+
+```{r}
+# sfc MULTILINESTRING
+multilinestring_list1 <- list(rbind(c(1, 5), c(4, 4), c(4, 1), c(2, 2), c(3, 2)), 
+                            rbind(c(1, 2), c(2, 4))) # define multilinestring
+multilinestring1 <- st_multilinestring(multilinestring_list1) # make intto sfg object
+
+multilinestring_list2 <- list(rbind(c(2, 9), c(7, 9), c(5, 6), c(4, 7), c(2, 7)), 
+                            rbind(c(1, 7), c(3, 8)))
+multilinestring2 <- st_multilinestring(multilinestring_list2)
+
+multilinestring_sfc <- st_sfc(multilinestring1, multilinestring2)
+
+# check what types are in the sfc
+st_geometry_type(multilinestring_sfc)
+```
+
+```{r}
+# sfc GEOMETRY
+point_multilinestring_sfc <- st_sfc(point1, multilinestring1)
+st_geometry_type(point_multilinestring_sfc) # check types of sfg in the sfc - POINT and MULTILINESTRING
+```
+
+```{r}
+# CRS system
+# by default this is NA which can be checked by:
+st_crs(points_sfc)
+
+# assign CRS system in st_sfc()
+points_sfc_wgs <- st_sfc(point1, point2, crs = "EPSG:4326") # assign the EPSG:4326 CRS to the data
+st_crs(points_sfc_wgs) # show what CRS it is using
+```
+
+## sfheaders package
+
+```{r}
+v <- c(1,1)
+v_sfg_sfh <- sfheaders::sfg_point(obj = v)
+v_sfg_sfh
+
+# creating sfg objects
+# matricies
+m <- matrix(1:8, ncol = 2)
+sfheaders::sfg_linestring(obj = m)
+
+# dataframe
+df <- data.frame(x = 1:4, y = 4:1)
+sfheaders::sfg_polygon(obj = df)
+
+# create sfc columns
+sfheaders::sfc_point(obj = v)
+sfheaders::sfc_linestring(obj = m)
+sfheaders::sfc_polygon(obj = df)
+
+# sf objects
+sfheaders::sf_point(obj = v)
+sfheaders::sf_linestring(obj = m)
+```
+
+In the cases above, no CRS system is set. This can be done as:
+
+```{r}
+df_sf <- sfheaders::sf_polygon(obj = df)
+st_crs(df_sf) <- "EPSG:4326" # sets CRS system
+st_crs(df_sf) # checks to see that the CRS system was set
+```
+
+## Spherical data with S2
+
+```{r}
+# S2 is a spherical plotting engine
+# it can be turned on with:
+sf_use_s2()
+
+india_buffer_with_s2 <- st_buffer(india, 1) # 1 meter
+sf_use_s2(FALSE)
+
+india_buffer_without_s2 <- st_buffer(india, 1) # 1 degree
+
+# turn s2 back on
+sf_use_s2(TRUE)
+```
+
+# Raster data
+
+```{r}
+raster_filepath <- system.file("raster/srtm.tif", package = "spDataLarge") # set filepath
+my_rast <- terra::rast(raster_filepath) # create raster object with terra
+class(my_rast) # what class is the data (SpatRaster)
+my_rast # more detail
+```
+
+## Basic map making
+
+```{r}
+plot(my_rast)
+```
+
+## Raster classes
+
+```{r}
+single_raster_file <- system.file("raster/srtm.tif", package = "spDataLarge")
+single_rast <- rast(single_raster_file)
+```
+
+## Making rasters
+
+```{r}
+new_raster <- rast(nrows = 6, ncols = 6,
+                   xmin = -1.5, xmax = 1.5,
+                   ymin = -1.5, ymax = 1.5,
+                   vals = 1:36)
+
+plot(new_raster)
+
+st_crs(new_raster) # check CRS system
+# by default, raster objects are WGS84 CRS
+```
+
+```{r}
+multi_raster_file <- system.file("raster/landsat.tif", package = "spDataLarge")
+multi_rast <- rast(multi_raster_file)
+multi_rast
+
+nlyr(multi_rast) # check number of layers in a SpatRaster object
+
+# these layers can be subsetted as:
+multi_rast3 <- terra::subset(multi_rast, 3) # or by specifying the name:
+multi_rast4 <- terra::subset(multi_rast, "landsat_4")
+
+# these can be combined back together with 
+multirast34 <- c(multi_rast3, multi_rast4)
+```
+
+# Coordinate reference systems
+
+WGS84 is a geocentric datum, and NAD83 is a local datum. A WGS84 datum is optimized for global accuracy while NAD83 is for local.
+
+```{r}
+sf_proj_info(type = "proj") # gives the list of projections
+```
+
+```{r}
+# your can ascertain the CRS of an sf object using:
+st_crs()
+# and similarly, with raster objects using:
+crs()
+```
+
+# Units
+
+```{r}
+luxembourg <- world %>% 
+  filter(name_long == "Luxembourg")
+
+st_area(luxembourg) # the output is in m^2
+st_area(luxembourg) / 1000000 # number of square meters in a square kilometer
+# however, the units still print in m^2
+
+units::set_units(st_area(luxembourg), km^2) # now we can change the units and it does the calculation for us
+
+# For rasters
+res(my_rast)
+repr <- project(my_rast, "EPSG:26912") # reprojected to universal transverse mercator
+res(repr) # notice how the units change
+```
+
+# Exercises

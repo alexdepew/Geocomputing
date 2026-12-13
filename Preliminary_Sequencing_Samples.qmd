@@ -1,0 +1,348 @@
+---
+title: "Preliminary_Sequencing_Samples"
+format: html
+editor: visual
+---
+
+## Load Packages
+
+```{r}
+rm(list = ls())
+library(pacman)
+p_load(sf, tidyverse, readxl, ggspatial, RColorBrewer, rnaturalearth, rnaturalearthdata, rnaturalearthhires, cowplot, viridis, ggrepel)
+
+```
+
+## Load data
+
+```{r}
+## SAMPLE DATA
+# Load data
+prelim_samples <-read_xlsx("./First_Sequencing_Samples.xlsx")
+
+# Convert the dataframe to a sf object
+prelims <- st_as_sf(prelim_samples,
+                    coords = c("Long","Lat"),
+                    crs = 4326)
+
+
+# Rename herds with spaces
+prelims <- prelims %>% 
+  mutate(Herd = case_when(
+    Herd == "HayCamp" ~ "Hay Camp",
+    Herd == "GardenRiverNorth" ~ "Garden River North",
+    Herd == "GardenRiverSouth" ~ "Garden River South",
+    .default = Herd
+  ))
+
+
+```
+
+```{r}
+# WBNP boundary
+WBNP_boundary <- read_sf("./WBNP.geojson") %>% 
+  st_transform(crs = 4326)
+
+WBNP_geom <- st_geometry(WBNP_boundary)
+
+# subpopulations
+woodbisonpops <- 
+  read_sf("./shapefiles/WoodBisonPop/")
+
+subherds <- woodbisonpops %>% 
+  filter(POPULATION %in% c("Nyarling", "Garden River",
+                           "Hay Camp", "Slave River Lowlands",
+                           "Delta")) %>% 
+  mutate(
+    POPULATION = ifelse(POPULATION == "Slave River Lowlands", "Little Buffalo", POPULATION),
+    FeatureNam = ifelse(FeatureNam == "Wood Bison - Slave River Lowlands Range", "Wood Bison - Little Buffalo", FeatureNam)
+    )%>% 
+  st_transform(crs = 4326)
+
+subherds_geom <- st_geometry(subherds)
+
+# ecozone shapefiles
+ecozones <- read_sf("./Ecozones/") %>% 
+  st_transform(crs = 4326)
+#
+provs <- ne_states(country = "Canada", returnclass = "sf") %>%
+  st_transform(crs = 4326) 
+
+
+# Physical layers (rivers, lakes, urban areas)
+rivers <- ne_download(scale = 10, type = "rivers_lake_centerlines", category = "physical", returnclass = "sf")
+lakes <- ne_download(scale = 10, type = "lakes", category = "physical", returnclass = "sf")
+```
+
+```{r}
+# set crs for plot to Canadian Atlas Lambert CRS system (3978)
+plot_crs <- 3978
+
+# set bounding box for WBNP (how far beyond the WBNP shapefile should be shown)
+wbnp_bb <- st_bbox(st_transform(WBNP_geom, plot_crs)) # pulls coordinates for bounding box. We need to make this in the plot_crs to get meters instead of degrees in CRS:4326
+pad <- 20000 # set padding around the geometry (meters)
+
+# subherd colours
+subherd_cols <- viridis(5)
+  
+# make main plot
+main_plot <- ggplot() +
+
+  # add plot labels
+  labs(x = "Longitude",
+       y = "Latitude") +
+  
+  # add province base layer
+  geom_sf(data = provs, fill = "grey96", color = "grey55") +
+  geom_sf_text(data = provs, aes(label = name), colour = "grey55", size = 3) + # adds the province names (can scale with size)
+  
+  # Add rivers to map
+  geom_sf(data = rivers, colour = "#4292c6", linewidth = 1, alpha = 0.5) + 
+  
+  # Add lakes to map 
+  geom_sf(data = lakes, fill = "#4292c6", alpha = 0.5)+
+  
+  # add WBNP shapefile to plot
+  geom_sf(data = WBNP_geom, fill = NA, color = "grey20", linetype = 6, linewidth = 0.60, alpha = 0.5) + # adds WBNP shapefile
+  
+  # add subherd shapefiles on top
+  geom_sf(data = subherds_geom, fill = subherd_cols, alpha = 0.15, linetype = "solid", linewidth = 0.1) +
+  
+  # add fecal sample locations
+  geom_sf(data = prelims, pch = 16) +
+  geom_text_repel(data = prelims, 
+                  aes(
+                    label = paste0(Waypoint_ID, " (", Herd, ")"),
+                    geometry = geometry
+                    ),
+                  stat = "sf_coordinates",
+                  size = 3.5, 
+                  colour = "grey20",
+                  fontface = "bold",
+                  box.padding = 4.2,
+                  point.padding = 1,
+                  max.overlaps = Inf) +
+
+  
+  # add north arrow and scale bar
+  annotation_scale(location = "bl", width_hint = 0.5) +
+  annotation_north_arrow(location = "bl", which_north = TRUE,
+                         pad_x = unit(0.35, "cm"), pad_y = unit(0.65, "cm"),
+                         style = north_arrow_fancy_orienteering) +
+  
+  # set plot crs system to Canadian
+  coord_sf(crs = plot_crs,
+           xlim = c(wbnp_bb["xmin"] - pad, wbnp_bb["xmax"] + (pad + 85000)), # extend x and y bounding boxes to allow for the inset plot (x) and Little Buffalo to be shown in its entirety
+           ylim = c(wbnp_bb["ymin"] - pad, wbnp_bb["ymax"] + (pad + 25000)))
+  
+  
+main_plot 
+
+
+
+
+
+
+
+
+# Create plot inset
+wbnp_cent <- st_centroid(WBNP_geom) # centroid of WBNP of which to draw a box around
+wbnp_buf <- st_buffer((WBNP_geom), dist =  50000)
+
+
+inset <- ggplot() +
+  
+  # underlying provinces map
+  geom_sf(data = provs, fill = "grey96", colour = "grey22", linewidth = 0.1) + 
+  
+  # add the WBNP shape outline
+  geom_sf(data = WBNP_geom, fill = "firebrick", colour = "firebrick") +
+  
+  # add box around WBNP centroid
+  geom_sf(data = st_as_sfc(st_bbox(wbnp_buf)), 
+          fill = NA, colour = "grey22", linewidth = 0.25)+
+  
+  # keep crs the same as the main map (3978)
+  coord_sf(crs = plot_crs) +
+  
+  # remove lat/long scales and labels
+  theme_void() +
+  
+  # add background box and outline for overlaying onto main map
+  theme(
+    panel.background = element_rect(fill = "white", colour = NA),
+    panel.border = element_rect(colour = "grey22", fill = NA, linewidth = 0.8)
+  )
+
+
+inset
+
+## Combine inset plot onto main plot
+
+comb_map <- ggdraw(main_plot) +
+draw_plot(inset,
+         x = 0.67,
+         y = 0.765,
+         width = 0.4,
+         height = 0.15,
+         )
+  
+comb_map
+
+ggsave(filename = "First_Samples.png",
+       plot = comb_map,
+       device = "png",
+       width = 20,
+       height = 25,
+       units = "cm",
+       dpi = 500)
+
+
+
+```
+
+
+
+
+## Mapview
+```{r}
+library(ggspatial)
+library(mapview)
+# Set crs for boundary around WBNP
+wbnp_buf_3978 <- st_transform(wbnp_buf, crs = 3978)
+
+nbac_2023 <- read_sf("./NBAC_2023_20260513/NBAC_2023_20260513.shp")
+nbac_2024 <- read_sf("./NBAC_2024_20260513/NBAC_2024_20260513.shp")
+nbac_2025 <- read_sf("./NBAC_2025_20260513/NBAC_2025_20260513.shp")
+
+
+nbac_wbnp_2023 <- nbac_2023 %>% 
+  st_transform(crs = 3978) %>% 
+  st_crop(st_bbox(wbnp_buf_3978))
+
+nbac_wbnp_2024 <- nbac_2024 %>% 
+  st_transform(crs = 3978) %>% 
+  st_crop(st_bbox(wbnp_buf_3978))
+
+nbac_wbnp_2025 <- nbac_2025 %>% 
+  st_transform(crs = 3978) %>% 
+  st_crop(st_bbox(wbnp_buf_3978))
+
+m_ff2023 <- mapview(nbac_wbnp_2023,
+                           layer.name = "2023 Fires", # display the layer name in final map
+                           homebutton = FALSE,           # resets view back to samples
+                           label = "Waypoint_ID",        # shows when hovered over with cursor
+                           popup = TRUE,                 # detailed metadata when clicked
+                           cex = 6, 
+                           col.regions = "#b73779",
+                           map.types = c(                # add base map types
+                             "Esri.WorldTopoMap",
+                             "OpenStreetMap.HOT",
+                             "CyclOSM",
+                             "Esri.WorldImagery"))
+
+m_ff2024 <- mapview(nbac_wbnp_2024,
+                           layer.name = "2024 Fires", # display the layer name in final map
+                           homebutton = FALSE,           # resets view back to samples
+                           label = "Waypoint_ID",        # shows when hovered over with cursor
+                           popup = TRUE,                 # detailed metadata when clicked
+                           cex = 6,                      # changes size of point
+                           col.regions = "#fc8961",
+                           map.types = c(                # add base map types
+                             "Esri.WorldTopoMap",
+                             "OpenStreetMap.HOT",
+                             "CyclOSM",
+                             "Esri.WorldImagery"))
+
+m_ff2025 <- mapview(nbac_wbnp_2025,
+                           layer.name = "2025 Fires", # display the layer name in final map
+                           homebutton = FALSE,           # resets view back to samples
+                           label = "Waypoint_ID",        # shows when hovered over with cursor
+                           popup = TRUE,                 # detailed metadata when clicked
+                           cex = 6,                      # changes size of point
+                           col.regions = "#fcfdbf",
+                           map.types = c(                # add base map types
+                             "Esri.WorldTopoMap",
+                             "OpenStreetMap.HOT",
+                             "CyclOSM",
+                             "Esri.WorldImagery"))
+
+ff_maps <- m_ff2023 + m_ff2024 + m_ff2025
+
+mapshot(ff_maps, 
+        url = "WBNP_FF.html")
+
+
+
+# make main plot
+ff_main <- ggplot() +
+
+  # add plot labels
+  labs(x = "Longitude",
+       y = "Latitude") +
+  
+  # add province base layer
+  geom_sf(data = provs, fill = "grey96", color = "grey55") +
+  geom_sf_text(data = provs, aes(label = name), colour = "grey55", size = 3) + # adds the province names (can scale with size)
+  
+  # Add rivers to map
+  geom_sf(data = rivers, colour = "#4292c6", linewidth = 1, alpha = 0.5) + 
+  
+  # Add lakes to map 
+  geom_sf(data = lakes, fill = "#4292c6", alpha = 0.5) +
+  
+  # add WBNP shapefile to plot
+  geom_sf(data = WBNP_geom, fill = NA, color = "grey20", linetype = 6, linewidth = 0.60, alpha = 0.5) + # adds WBNP shapefile
+  
+  # add subherd shapefiles on top
+  geom_sf(data = subherds_geom, fill = subherd_cols, alpha = 0.15, linetype = "solid", linewidth = 0.1) +
+  
+  # 2023 forest fire data
+  geom_sf(data = nbac_wbnp_2023, fill = "#b73779", alpha = 0.45, linewidth = 0.01) +
+  
+  # 2024 forest fire data
+  geom_sf(data = nbac_wbnp_2024, fill = "#fc8961", alpha = 0.45, linewidth = 0.01) +
+  
+  # 2025 forest fire data
+  geom_sf(data = nbac_wbnp_2025, fill = "#fcfdbf", alpha = 0.45, linewidth = 0.01) +
+  
+  # add fecal sample locations
+  geom_sf(data = prelims, pch = 16) +
+  geom_text_repel(data = prelims, 
+                  aes(
+                    label = paste0(Waypoint_ID, " (", Herd, ")"),
+                    geometry = geometry
+                    ),
+                  stat = "sf_coordinates",
+                  size = 3.5, 
+                  colour = "grey20",
+                  fontface = "bold",
+                  box.padding = 4.2,
+                  point.padding = 1,
+                  max.overlaps = Inf) +
+
+  
+  # add north arrow and scale bar
+  annotation_scale(location = "bl", width_hint = 0.5) +
+  annotation_north_arrow(location = "bl", which_north = TRUE,
+                         pad_x = unit(0.35, "cm"), pad_y = unit(0.65, "cm"),
+                         style = north_arrow_fancy_orienteering) +
+  
+  # set plot crs system to Canadian
+  coord_sf(crs = plot_crs,
+           xlim = c(wbnp_bb["xmin"] - pad, wbnp_bb["xmax"] + pad),
+           ylim = c(wbnp_bb["ymin"] - pad, wbnp_bb["ymax"] + pad))
+  
+
+
+
+ggsave(filename = "Fire_map.png",
+       plot = ff_main,
+       device = "png",
+       width = 20,
+       height = 25,
+       units = "cm",
+       dpi = 500)
+
+```
+

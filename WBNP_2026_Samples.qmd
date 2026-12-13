@@ -1,0 +1,297 @@
+---
+title: "Mapping"
+format: html
+editor: visual
+---
+
+## Load packages
+
+```{r}
+rm(list = ls())
+library(sf)
+library(tidyverse)
+library(readxl)
+library(ggspatial)
+library(mapview)
+library(webshot)
+library(viridis)
+```
+
+## Load data
+
+```{r}
+# fecal samples
+fecals <- read_xlsx("./2026 WBNP Bison Fecal Samples_UTrent.xlsx",
+                     sheet = 1)
+
+fecals <- fecals %>% 
+  select(1:10) %>% # trim to remove extra blank columns
+  filter(!is.na(Long) & !is.na(Lat)) # remove any samples with NA values in lat/long coordinates
+  
+# collar samples
+collars <- read_xlsx("./2026 WBNP Bison Fecal Samples_UTrent.xlsx",
+                     sheet = 2)
+
+collars <- collars %>% 
+  rename(Lat = "deploy lat",
+         Long = "deploy long") %>%  # rename for consistency between dataframes
+  filter(!is.na(Long) & !is.na(Lat)) %>% 
+  
+  # samples 109489 has inverted longitude coordinates - change to negative
+  mutate(Long = if_else(
+    `Collar ID` == 109489,
+     -Long,
+    Long)
+  )
+```
+
+## Transform into sf object
+
+```{r}
+fecals_sf <- st_as_sf(fecals,
+                      coords = c("Long","Lat"), # assign the coordinate columns
+                      crs = 4326) %>%           # assign coordinate reference system
+  mutate(Herd = case_when(
+    Herd == "HayCamp" ~ "Hay Camp",
+    Herd == "GardenRiverNorth" ~ "Garden River North",
+    Herd == "GardenRiverSouth" ~ "Garden River South",
+    Herd == "LakeOne" ~ "Delta",
+    Herd == "UNKN" ~ "Garden River North",
+    TRUE ~ Herd
+  )
+)
+  
+
+
+# extract geometry points
+fecals_geom <- st_geometry(fecals_sf)
+
+collars_sf <- st_as_sf(collars,
+                       coords = c("Long", "Lat"),
+                       crs = 4326) %>% 
+  mutate(herd = case_when(
+    herd == "Delta?" ~ "Delta",
+    herd == "Garden River South?" ~ "Garden River South",
+    herd == "Hay Camp NV" ~ "Hay Camp",
+    TRUE ~ herd
+  ))
+
+# extract geometry points
+collars_geom <- st_geometry(collars_sf)
+```
+
+## Load WBNP shapefile and subherds
+
+```{r}
+WBNP_boundary <- read_sf("./WBNP.geojson") %>% 
+  st_transform(crs = 4326)
+
+WBNP_geom <- st_geometry(WBNP_boundary)
+
+
+woodbisonpops <- 
+  read_sf("./WoodBisonPop/")
+
+subherds <- woodbisonpops %>% 
+  filter(POPULATION %in% c("Nyarling", "Garden River",
+                           "Hay Camp", "Slave River Lowlands",
+                           "Delta")) %>% 
+  mutate(
+    POPULATION = ifelse(POPULATION == "Slave River Lowlands", "Little Buffalo", POPULATION),
+    FeatureNam = ifelse(FeatureNam == "Wood Bison - Slave River Lowlands Range", "Wood Bison - Little Buffalo", FeatureNam)
+    )%>% 
+  st_transform(crs = 4326)
+
+subherds_geom <- st_geometry(subherds)
+```
+
+## Initial plot data
+
+```{r}
+plot(WBNP_geom)
+plot(subherds_geom, add = TRUE)
+#plot(fecals_geom, pch = 16, col = "brown", add = TRUE)
+#plot(collars_geom, pch = 12, col = "forestgreen", add = TRUE)
+plot(subpop_centroids_geom, add = TRUE)
+```
+
+```{r}
+library("mapview")
+
+m_fecal_samples <- mapview(fecals_sf,
+                           zcol = "Herd",                # assign variable to colour data by
+                           layer.name = "Fecal Samples", # display the layer name in final map
+                           homebutton = FALSE,           # resets view back to samples
+                           label = "Waypoint_ID",        # shows when hovered over with cursor
+                           popup = TRUE,                 # detailed metadata when clicked
+                           cex = 6,                      # changes size of point
+                           map.types = c(                # add base map types
+                             "Esri.WorldTopoMap",
+                             "OpenStreetMap.HOT",
+                             "CyclOSM",
+                             "Esri.WorldImagery")
+)
+m_fecal_samples
+
+
+m_collar_samples <- mapview(collars_sf,
+                            zcol = "herd",
+                            layer.name = "Collar Samples",
+                            homebutton = FALSE,
+                            label = "Collar ID",
+                            popup = TRUE,
+                            cex = 6,
+                            map.types = c(                
+                             "Esri.WorldTopoMap",
+                             "OpenStreetMap.HOT",
+                             "CyclOSM",
+                             "Esri.WorldImagery")
+)
+                            
+m_collar_samples
+
+## Combine sample maps together
+m_samples <- m_fecal_samples + m_collar_samples
+m_samples
+
+# Add boundaries
+## WBNP outline
+m_WBNP <- mapview(WBNP_geom,
+              lwd = 2,                                  # line width
+              alpha.regions = 0,                        # just get outline
+              alpha = 1,                                # set opacity
+              homebutton = FALSE,
+              layer.name = "WBNP"
+              )  
+
+## Subherd outlines
+m_subherds <- mapview(subherds,
+                      alpha.regions = 0.25,
+                      alpha = 1,
+                      lwd = 3,
+                      label = subherds$POPULATION,
+                      layer.name = "Subpopulation",
+                      zcol = "POPULATION",
+                      homebutton = FALSE
+                      )
+
+m_subherds
+```
+
+## Sample Sizes / subpopulation
+
+```{r}
+
+GRN <- c(-113.314763, 59.114341) 
+GRS <- c(-113.263952, 58.547755)
+LB <- c(-113.054507, 60.334195)
+
+GRN_pt <- st_sfc(st_point(GRN), crs = 4326)
+GRS_pt <- st_sfc(st_point(GRS), crs = 4326)
+LB_pt <- st_sfc(st_point(LB), crs = 4326)
+
+# create centroids for subpopulations
+subpop_centroids <- subherds %>% 
+  select(POPULATION) %>% 
+  st_centroid() %>% 
+  filter(!POPULATION %in% c("Garden River", "Little Buffalo")) %>% 
+  add_row(
+    POPULATION = c("Garden River North", "Garden River South", "Little Buffalo"),
+    geometry = c(GRN_pt, GRS_pt, LB_pt)
+    )
+
+```
+
+# Fecal sample sizes
+
+```{r}
+fecal_ss <- fecals_sf %>%  
+  group_by(Herd) %>%
+  summarise(
+    Sample_size = n()
+  ) %>%  
+  st_drop_geometry() %>%  
+  rename(POPULATION = Herd) %>%  
+  left_join(
+    subpop_centroids,
+    by = "POPULATION"
+  ) %>%  
+  st_as_sf()
+  
+
+m_fecal_ss <- mapview(
+  fecal_ss,
+  cex = "Sample_size",
+  label = "Sample_size",
+  layer.name = "Fecal Sample Sizes",
+  col.regions = "#fc8961",
+    homebutton = FALSE
+
+)
+```
+
+# Collar sample sizes
+
+```{r}
+collar_ss <- collars_sf %>%  
+  group_by(herd) %>%
+  summarise(
+    Sample_size = n()
+  ) %>%  
+  st_drop_geometry() %>%  
+  rename(POPULATION = herd) %>%  
+  left_join(
+    subpop_centroids,
+    by = "POPULATION"
+  ) %>%  
+  st_as_sf()
+
+m_collar_ss <- mapview(
+  collar_ss,
+  cex = "Sample_size",
+  label = "Sample_size",
+  layer.name = "Collar Sample Sizes",
+  col.regions = "#0d0887",
+    homebutton = FALSE
+
+)
+```
+
+# Combined sample sizes
+
+```{r}
+comb_ss <- fecal_ss %>% 
+  bind_rows(collar_ss) %>% 
+  group_by(POPULATION) %>% 
+  summarise(
+    Sample_size = sum(Sample_size)
+  )
+
+m_comb_ss <- mapview(
+  comb_ss,
+  cex = "Sample_size",
+  label = "Sample_size",
+  layer.name = "Total Sample Sizes",
+  col.regions = "#bc3754",
+  homebutton = FALSE
+)
+```
+
+# Assemble all maps together
+
+```{r}
+# sample maps will come first as they have the desired layers
+m_final <- 
+  m_samples + 
+  m_WBNP + 
+  m_subherds + 
+  m_fecal_ss + 
+  m_collar_ss +
+  m_comb_ss
+m_final <- leafem::addHomeButton(m_final)
+m_final
+
+# Save map
+mapshot(m_final, 
+        url = "2026_WBNP_Sample_Map.html")
+```
